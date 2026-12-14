@@ -19,6 +19,7 @@ segs/
 *.wav
 *.png
 !docs/preview.png
+!docs/ui.png
 !icon.svg
 
 # Editor

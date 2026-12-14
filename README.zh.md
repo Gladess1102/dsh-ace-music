@@ -58,9 +58,34 @@ acemusic_status
 
 返回套餐、剩余积分、下次补充时间、剩余上传分钟数。令牌有效期 3600 秒，到期自动续期；`acemusic_logout` 删除本机令牌。
 
+## 两条通道：MCP 与 REST API
+
+ACE Music 有两套完全独立的接入和两套账，本插件两条都接：
+
+| | MCP | REST API |
+|---|---|---|
+| 端点 | `https://acemusic.ai/mcp` | `https://api.acemusic.ai/v1` |
+| 认证 | OAuth（浏览器点「允许」） | `Authorization: Bearer <API key>` |
+| 计费 | 网页订阅的 credits（一首 4 credits，一次出两版） | API 余额 USD（v1 $0.12/首，v1.1 $0.15/首） |
+| 下载 | 仅付费档；Free 档只能在歌页播放 | 结果里就是 7 天有效的直链，随时下 |
+| 适合 | 已经在网页端玩歌、看中两版对比 | 要落盘、要批量、要接自己的服务 |
+
+**API 余额和网页订阅互不相通**——订阅 credits 不能付 API 调用，反过来也不行。API 余额为 0 时提交会返回 `402 insufficient_credit`（不扣费），这时把模式切到 `mcp` 就能用订阅额度生成。
+
+配置 API key：
+
+```
+acemusic_config action=set apiKey=acem_live_xxx
+acemusic_config action=set mode=auto      # api | mcp | auto
+```
+
+key 存在 `~/.dsh/ace-music/config.json`（`0600`），工具输出和前端都只显示掩码；浏览器永远拿不到明文。也支持环境变量 `ACE_API_KEY` / `ACE_API_BASE_URL` 临时覆盖。
+
+`mode=auto`（推荐）先走 REST；碰到 402 自动改用 MCP，并在结果里写明为什么换了通道。
+
 ## 工具
 
-远端 10 个工具桥接成本地的 `acemusic_*`：
+远端 10 个工具桥接成本地的 `acemusic_*`（MCP 通道）：
 
 | 工具 | 作用 |
 |---|---|
@@ -75,16 +100,44 @@ acemusic_status
 | `acemusic_show_upgrade` | 升级卡——DSH 里返回纯文本。 |
 | `acemusic_get_account` | 套餐、积分、补充计划、上传分钟、可用模型。 |
 
-另有六个本地工具：
+另有本地工具（REST API + 工作台）：
 
 | 工具 | 作用 |
 |---|---|
-| `acemusic_login` | 发起 OAuth，返回授权链接并在后台等待。 |
-| `acemusic_status` | 登录状态 + 实时账号信息。 |
-| `acemusic_logout` | 删除本机令牌。 |
-| `acemusic_tools` | 重新拉取远端工具并注册（幂等）。 |
-| `acemusic_call` | 兜底通道：按名字直接调任意远端工具，参数用原始 JSON。 |
-| `acemusic_score` | 把 MusicXML 转成 ACE 的 ABC 方言，直接用于 `create_song` 的 `score.abc`。 |
+| `acemusic_generate` | **主入口**：风格 + 歌词 → 一首歌，按模式走 REST 或 MCP，可等到完成并自动落盘入库。 |
+| `acemusic_task` | 查 REST 任务状态/结果（免费，5 秒一次）。 |
+| `acemusic_tasks` | 列账号最近的任务，找回丢掉的 task id。 |
+| `acemusic_download` | 把已完成结果下到本机并写入曲库（REST 用 task_id，MCP 用 song id）。 |
+| `acemusic_library` | 列本机曲库（路径、通道、时长）。 |
+| `acemusic_transcribe` | 音频 → 乐谱：BPM / 拍点 / 和弦 / 调性 / ABC / MIDI（$0.10/首）。 |
+| `acemusic_describe` | 音频 → 英文风格描述 + 歌词（$0.50/首），用来写「同款风格」的 caption 或扒词。 |
+| `acemusic_ui` | 打开插件前端（本地 `127.0.0.1:8791`）。 |
+| `acemusic_config` | 查看/修改 apiKey、baseUrl、mode、outDir。 |
+| `acemusic_login` / `acemusic_status` / `acemusic_logout` | MCP 的 OAuth 授权与状态。 |
+| `acemusic_tools` / `acemusic_call` | 重新桥接远端工具 / 直接调任意远端工具。 |
+| `acemusic_score` | MusicXML → ACE 的 ABC 方言，直接用于 `create_song` 的 `score.abc`。 |
+
+## 工作台（内嵌在 DSH 里）
+
+重启 DSH 后，**左侧栏会出现「ACE Music」面板**——就是本插件的工作台，不是另一个网页：
+
+- 它是 DSH 的客户端插件（`package.json` 的 `dsh.client` + `exports["./client"]`），由宿主的客户端模块系统加载，注册到 `sidebar.panellist` 与 `main` 两个 slot；
+- 面板用 Shadow DOM 挂载同一份 UI，CSS 与 DSH 完全隔离；
+- 数据走宿主插件注册的同源路由 `/api/ace-music/rpc|audio|img`，**不另开端口、不需要 CORS、key 不进浏览器**。
+
+`acemusic_ui` 仍然保留：它会在浏览器里另开一份同样的工作台（`http://127.0.0.1:8791`），适合把 DSH 关掉、或想双屏并排时用。
+
+面板能力（两边一模一样）：
+
+- **Prompt 编排**：流派 / 情绪 / 人声 / 乐器 / 质感 / 速度 六组标签点选，一键拼成英文 caption，也可以直接手改；四个预设（深夜 Lo-fi、City Pop 夜车、电影感弦乐、国风叙事）连歌词一起载入。
+- **歌词编辑**：段落标签按钮按光标插入，`整理格式` 统一 `[Verse]` 大小写、压掉多余空行。
+- **通道切换**：右上角 REST API / MCP / 自动，切换即写回配置，agent 端同一套设置。
+- **生成与试听**：任务状态实时刷新（排队 → 生成 → 完成），完成后原地播放；REST 的结果能一键存进曲库。
+- **曲库**：本机保存的曲子（带封面）随时播放、下载、删除；**MCP 在线曲库**直接列出账号里的歌，可试听、收藏、跳歌页。
+
+![工作台](docs/ui.png)
+
+改了 `web/` 下的 UI 之后跑一次 `npm run build`（等价于 `node scripts/build-client.mjs`），它把 `web/app.js` 与 `web/style.css` 重新打包成 DSH 要的 `lib/client.js`。
 
 ## 内置的官方写作规范
 
@@ -144,11 +197,25 @@ DSH 自带的 `@deepseek-ai/dsh-mcp-client` 只会附加静态请求头（`creat
 
 ## 配置
 
+环境变量：
+
 | 变量 | 默认 | 含义 |
 |---|---|---|
 | `ACE_MUSIC_PORT` | `8765` | OAuth 回调占用的回环端口。被占用时换一个。 |
+| `ACE_API_KEY` | — | 临时覆盖 `config.json` 里的 API key（优先级最高）。 |
+| `ACE_API_BASE_URL` | `https://api.acemusic.ai` | 临时覆盖 API 根地址（企业代理、测试环境）。 |
 
-状态存放在 `~/.dsh/ace-music/credentials.json`（`0600`）。删掉该文件，或调用 `acemusic_logout`，即解除账号绑定。
+`~/.dsh/ace-music/config.json`（`0600`）：
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `apiKey` | 空 | REST API key（`acem_live_…`） |
+| `baseUrl` | `https://api.acemusic.ai` | API 根地址 |
+| `mode` | `auto` | `api` / `mcp` / `auto` |
+| `outDir` | `~/Music/Ace Music产物/api-out` | 音频落盘目录 |
+| `ui.port` | `8791` | 前端端口 |
+
+`~/.dsh/ace-music/credentials.json`（`0600`）是 MCP 的 OAuth 令牌；删掉该文件或调用 `acemusic_logout` 即解除账号绑定。`library.json` 是曲库索引，删掉只会丢索引，音频文件还在 `outDir`。
 
 ## 隐私与安全
 
@@ -161,7 +228,9 @@ DSH 自带的 `@deepseek-ai/dsh-mcp-client` 只会附加静态请求头（`creat
 
 ## 需要知道的限制
 
-- **生成要等。** 一首歌几十秒到几分钟。`acemusic_create_song` 的工具超时是 5 分钟；超时不等于失败——用 id 调 `acemusic_get_song` 轮询。
+- **两套账。** REST 走 API 余额（USD），MCP 走订阅 credits；余额不足返回 `402`，不扣费，切通道即可。
+- **免费档不能下载。** MCP 的 `download_song` 对 Free 档返回升级提示；曲库会把这类歌存成「收藏」（记下歌页与公开试听地址），能在前端播放但不能存本地文件。
+- **生成要等。** 一首歌几十秒到几分钟。`acemusic_create_song` 的工具超时是 5 分钟；超时不等于失败——用 id 调 `acemusic_get_song` 轮询。REST 的下载链接 7 天有效，任务记录也只留 7 天。
 - **每次生成都花积分。** 一次 4 credits，返回两首歌。
 - **免费档不能下载。** `acemusic_download_song` 会返回升级提示；歌页在线播放依然免费。免费档的作品**也没有商用权**（之后升级不会追溯授予），而且生成走**共享队列**，可能排队。
 - **`show_songs` / `show_upgrade`** 是为有卡片渲染的客户端设计的，在 DSH 里只返回文本。
@@ -176,12 +245,23 @@ npm run check    # 逐模块语法检查
 
 | 文件 | 角色 |
 |---|---|
-| `index.js` | 插件入口：`apply(ctx)`、工具注册、远端桥接、本地优先的规范读取 |
+| `index.js` | 插件入口：`apply(ctx)`、15 个工具的注册、远端桥接、本地优先的规范读取 |
+| `src/service.js` | 业务核心：两条通道收在一层，工具层与前端共用 |
+| `src/api.js` | REST 客户端：提交 / 轮询 / 下载 / 上传，带幂等键与错误分类 |
+| `src/store.js` | `config.json` 与 `library.json` 的读写，key 掩码 |
+| `src/ui.js` | 浏览器版的本地回环 HTTP：静态页 + RPC + 支持 Range 的音频流 |
+| `src/handlers.js` | 工作台接口（DSH 面板与浏览器版共用） |
+| `lib/client.js` | DSH 客户端插件 bundle（`npm run build` 生成） |
 | `src/oauth.js` | 动态注册、PKCE、回调服务、换取与刷新令牌 |
 | `src/mcp.js` | 最小 MCP 客户端（initialize / tools/list / tools/call，兼容 JSON 与 SSE） |
 | `src/net.js` | `fetch` 封装：超时、重试、DNS 回退 |
+| `src/musicxml.js` | MusicXML → ABC 转换器 |
+| `src/define-tool.js` | 非 DSH 环境（测试、脚本）下的 `defineTool` 兜底 |
+| `web/` | 前端单页：`index.html` + `app.js` + `style.css`，原生 JS，无构建 |
+| `scripts/gen-song.mjs` | 独立的命令行脚本：风格 + 歌词 → 音频，不依赖 DSH |
 | `cordis.patch.yml` | bundle patch：一行插件，`id: ace-music` |
 | `docs/skills/` | ACE Music 官方写作规范，离线缓存 |
+| `docs/api/` | 官方 REST 文档的离线副本（写代码时对照用） |
 
 远端协议细节见 [docs/DETAIL.md](docs/DETAIL.md)。
 

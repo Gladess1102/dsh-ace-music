@@ -58,9 +58,30 @@ acemusic_status
 
 reports the plan, remaining credits, refill time and upload minutes. Tokens last 3600 seconds and refresh automatically; `acemusic_logout` deletes the stored token.
 
+## Two channels: MCP and REST
+
+ACE Music runs two separate products on two separate balances, and this plugin speaks both:
+
+| | MCP | REST API |
+|---|---|---|
+| Endpoint | `https://acemusic.ai/mcp` | `https://api.acemusic.ai/v1` |
+| Auth | OAuth (press Allow in the browser) | `Authorization: Bearer <API key>` |
+| Billing | Subscription credits (4 per call, two versions) | API balance in USD ($0.12 per song on v1, $0.15 on v1.1) |
+| Downloads | Paid plans only; Free plays on the song page | The result carries a 7-day download link |
+| Best for | Comparing two takes, staying inside the web app | Saving files, batch runs, your own service |
+
+**The two balances never mix.** A call with no API balance returns `402 insufficient_credit` (nothing is charged); switch the mode to `mcp` and the same request runs on subscription credits.
+
+```
+acemusic_config action=set apiKey=acem_live_xxx
+acemusic_config action=set mode=auto      # api | mcp | auto
+```
+
+The key lives in `~/.dsh/ace-music/config.json` (`0600`); tool output and the browser only ever see a mask. `ACE_API_KEY` / `ACE_API_BASE_URL` override it per process. `mode=auto` tries REST first and falls back to MCP on `402`, saying so in the result.
+
 ## Tools
 
-Ten tools are bridged from the remote server and registered as `acemusic_*`:
+Ten tools are bridged from the remote server and registered as `acemusic_*` (MCP channel):
 
 | Tool | What it does |
 |---|---|
@@ -75,16 +96,41 @@ Ten tools are bridged from the remote server and registered as `acemusic_*`:
 | `acemusic_show_upgrade` | Upgrade card — plain text in DSH. |
 | `acemusic_get_account` | Plan, credits, refill schedule, upload minutes, available models. |
 
-Plus six local tools:
+Plus the local tools (REST API + workbench):
 
 | Tool | What it does |
 |---|---|
-| `acemusic_login` | Start the OAuth flow; returns the authorization link and waits in the background. |
-| `acemusic_status` | Sign-in state + live account info. |
-| `acemusic_logout` | Delete the stored token. |
-| `acemusic_tools` | Re-fetch the remote tool list and register it (idempotent). |
-| `acemusic_call` | Escape hatch: call any remote tool by name with raw JSON arguments. |
+| `acemusic_generate` | **Main entry**: style + lyrics → one song over REST or MCP, waits, saves, files it in the library. |
+| `acemusic_task` / `acemusic_tasks` | Poll a REST task / list recent tasks (free). |
+| `acemusic_download` | Save a finished result to disk and into the library (`task_id` for REST, `song_id` for MCP). |
+| `acemusic_library` | List locally saved songs with paths and duration. |
+| `acemusic_transcribe` | Audio → score: BPM, beats, chords, keys, ABC, MIDI ($0.10). |
+| `acemusic_describe` | Audio → English caption + lyrics ($0.50). |
+| `acemusic_ui` | Open the workbench at `127.0.0.1:8791`. |
+| `acemusic_config` | Read/change apiKey, baseUrl, mode, outDir. |
+| `acemusic_login` / `acemusic_status` / `acemusic_logout` | MCP OAuth and status. |
+| `acemusic_tools` / `acemusic_call` | Re-bridge remote tools / call any remote tool raw. |
 | `acemusic_score` | Convert MusicXML into ACE's ABC dialect, ready for `create_song`'s `score.abc`. |
+
+## Workbench (inside DSH)
+
+After a restart, the **ACE Music panel appears in the DSH sidebar** — that panel *is* the workbench, not a separate web page:
+
+- it is an ordinary DSH client plugin (`dsh.client` in `package.json` plus `exports["./client"]`), loaded by the host's client module system and registered into the `sidebar.panellist` and `main` slots;
+- the panel mounts the same UI in a Shadow DOM, so its CSS cannot leak either way;
+- data travels over same-origin routes the host half registers (`/api/ace-music/rpc|audio|img`): no extra port, no CORS, and the API key never reaches the browser.
+
+`acemusic_ui` still exists: it opens the same workbench in a browser at `http://127.0.0.1:8791` for side-by-side use. Features:
+
+- **Prompt composer**: six chip groups (genre / mood / vocal / instruments / production / tempo) compile into an English caption you can keep editing; four presets load caption and lyrics together.
+- **Lyrics editor**: section-tag buttons insert at the cursor; `Tidy` normalises tag case and collapses blank lines.
+- **Channel switch**: REST API / MCP / auto in the header — it writes back to the config, so the agent sees the same setting.
+- **Generate and listen**: live task state, in-place playback when done, one click to save a REST result into the library.
+- **Library**: saved songs with covers, play/download/delete; an **MCP online library** lists the account's songs for preview and bookmarking.
+
+![Workbench](docs/ui.png)
+
+After changing anything under `web/`, run `npm run build` (`node scripts/build-client.mjs`): it repacks `web/app.js` and `web/style.css` into the `lib/client.js` bundle DSH loads.
 
 ## Bundled writing guides
 

@@ -1,7 +1,7 @@
 {
   "name": "dsh-ace-music",
-  "version": "0.2.0",
-  "description": "ACE Music MCP server for DeepSeek Harness: OAuth sign-in once, then write songs, continue a melody, upload audio, inspect and download tracks as native acemusic_* tools. Includes a MusicXML-to-ABC converter so an agent can compose the score. Fills the OAuth gap in @deepseek-ai/dsh-mcp-client.",
+  "version": "0.4.0",
+  "description": "ACE Music for DeepSeek Harness, over both channels: OAuth-bridged MCP tools (acemusic_*) and the REST API (api.acemusic.ai) with tasks, polling and downloads. Ships a local workbench to compose prompts and lyrics, switch channels, and play the results. Includes a MusicXML-to-ABC converter so an agent can compose the score.",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -9,6 +9,9 @@
     "oauth",
     "ace-music",
     "song-generation",
+    "rest-api",
+    "music-generation",
+    "workbench",
     "musicxml",
     "score"
   ],
@@ -27,17 +30,21 @@
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
+    "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.3.0-0 || ^0.3.0-alpha.1"
   },
   "files": [
     "index.js",
     "src",
+    "web",
+    "lib",
+    "scripts",
     "locale",
     "docs",
     "icon.svg",
@@ -48,13 +55,18 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check src/net.js && node --check src/oauth.js && node --check src/mcp.js",
+    "build": "node scripts/build-client.mjs",
+    "check": "node --check lib/client.js && node --check index.js && node --check src/net.js && node --check src/oauth.js && node --check src/mcp.js && node --check src/api.js && node --check src/service.js && node --check src/store.js && node --check src/ui.js && node --check src/define-tool.js && node --check web/app.js && node --check scripts/gen-song.mjs",
     "plugincheck": "node --check index.js && test -f cordis.patch.yml && test -f locale/zh.json && test -f icon.svg",
     "test": "node --test \"test/*.test.mjs\""
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
     }
   }
 }
